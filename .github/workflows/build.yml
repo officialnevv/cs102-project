@@ -1,0 +1,66 @@
+name: Build Windows Executable
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tic_tac_toe.cpp"
+      - ".github/workflows/build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify compiler
+        shell: pwsh
+        run: g++ --version
+
+      - name: Compile standalone Windows executable
+        shell: pwsh
+        run: |
+          g++ -Wall -Wextra -Werror -O2 -static -static-libgcc -static-libstdc++ tic_tac_toe.cpp -o tic_tac_toe.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Smoke test executable
+        shell: pwsh
+        run: |
+          $out = "1`n2`n5`n3`n9`nn" | .\tic_tac_toe.exe | Out-String
+          Write-Output $out
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch "Player X wins!") {
+            Write-Error "Smoke test failed!"
+            exit 1
+          }
+
+      - name: Upload executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tic_tac_toe-windows-exe
+          path: tic_tac_toe.exe
+          if-no-files-found: error
+
+      - name: Update latest GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Continue"
+          $sha = $env:GITHUB_SHA.Substring(0, 7)
+          gh release view latest 2>&1 | Out-Null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = "Stop"
+          if ($exists) {
+            gh release upload latest tic_tac_toe.exe --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit latest --notes "Automatically rebuilt Windows executable from commit $sha."
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create latest tic_tac_toe.exe --title "Latest Build" --notes "Automatically rebuilt Windows executable from commit $sha." --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
